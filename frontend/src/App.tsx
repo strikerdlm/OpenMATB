@@ -482,6 +482,7 @@ function App() {
   const [scenarioQuery, setScenarioQuery] = useState<string>("");
   const [scenarioCategoryFilter, setScenarioCategoryFilter] =
     useState<string>(ALL_SCENARIO_CATEGORIES);
+  const syncInFlight = useRef(false);
   const eventIdRef = useRef<number>(0);
   const previousPollFailureRef = useRef<number>(0);
   const processRequestInFlightRef = useRef<boolean>(false);
@@ -584,6 +585,8 @@ function App() {
   );
 
   const loadPageData = useCallback(async (): Promise<void> => {
+    if (syncInFlight.current) return;
+    syncInFlight.current = true;
     setIsBusy(true);
     setErrorMessage("");
     setInfoMessage("");
@@ -650,6 +653,7 @@ function App() {
       setErrorMessage(detail);
       appendUiEvent("error", detail);
     } finally {
+      syncInFlight.current = false;
       setIsBusy(false);
     }
   }, [appendUiEvent]);
@@ -659,6 +663,7 @@ function App() {
   useEffect(() => {
     metarRequestIdRef.current += 1;
     metarSourceRef.current = null;
+    setIsMetarBusy(false);
     setMetarPayload(null);
     setMetarErrorMessage("");
     setLastMetarSyncAt(null);
@@ -754,6 +759,16 @@ function App() {
     }
     return !areSettingsEqual(draftSettings, settingsResponse.settings);
   }, [draftSettings, settingsResponse]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasUnsavedChanges]);
 
   const scenarioInsights = useMemo((): ScenarioInsight[] => {
     if (settingsResponse === null) {
@@ -1027,7 +1042,9 @@ function App() {
       <main className="ops-page">
         <section className="panel panel-hero loading-panel">
           <h1>OpenMATB Tactical Console</h1>
-          <p>Synchronizing launcher services and scenario inventory...</p>
+          <p role="status">
+            {isBusy ? "Synchronizing launcher services and scenario inventory…" : "Console sync paused."}
+          </p>
           {errorMessage.length > 0 ? (
             <p className="error" role="alert">
               {errorMessage}
@@ -1060,6 +1077,7 @@ function App() {
               and telemetry monitoring.
             </p>
             <p className="hint">Last full sync: {formatClock(lastSyncedAt)}</p>
+            {hasUnsavedChanges && <p className="banner warning" role="status">Unsaved settings · Save changes before refreshing.</p>}
           </div>
           <div className={`readiness-pill readiness-${readinessLevel}`}>{readinessLabel}</div>
         </div>
@@ -1068,11 +1086,12 @@ function App() {
           <button
             type="button"
             onClick={() => {
+              if (hasUnsavedChanges && !window.confirm("Refreshing replaces unsaved settings. Discard your changes and reload?")) return;
               void loadPageData();
             }}
             disabled={isBusy}
           >
-            Refresh Console
+            {isBusy && syncInFlight.current ? "Refreshing…" : "Refresh Console"}
           </button>
           <button
             type="button"
